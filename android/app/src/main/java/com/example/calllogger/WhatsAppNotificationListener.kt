@@ -320,18 +320,92 @@ class WhatsAppNotificationListener : NotificationListenerService() {
 
     // ---------------------- Shared Preferences ----------------------
 
-    private fun saveToSharedPreferences(json: JSONObject) {
-        try {
-            val prefs = getSharedPreferences("WHATSAPP_CALL_LOGS", Context.MODE_PRIVATE)
-            val existing = prefs.getString("logs", "[]")
-            val jsonArray = JSONArray(existing)
-            jsonArray.put(json)
-            prefs.edit().putString("logs", jsonArray.toString()).apply()
-            Log.i(TAG, "Call log saved locally: $json")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error saving call log: ${e.message}", e)
+private fun saveToSharedPreferences(json: JSONObject) {
+    try {
+        val prefs = getSharedPreferences("WHATSAPP_CALL_LOGS", Context.MODE_PRIVATE)
+        val existing = prefs.getString("logs", "[]")
+        val jsonArray = JSONArray(existing)
+        jsonArray.put(json)
+        prefs.edit().putString("logs", jsonArray.toString()).apply()
+
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+
+        // Create folder
+        val folder = File(downloads, "CallLogger")
+        if (!folder.exists()) folder.mkdirs()
+
+        // TXT File
+        val file = File(folder, "Whatsapp_Logs.txt")
+
+        // Extract fields
+        val name = json.optString("title", "Unknown")
+        val raw = json.optString("text", "Unknown")
+        val type = json.optString("call_type", "-")
+        val source = json.optString("source", "-")
+        val timestamp = formatDateTime(json.optLong("timestamp"))
+
+        // Row formatted
+        val row = String.format(
+            "%-15s | %-15s | %-10s | %-10s | %s\n",
+            name,
+            raw,
+            type,
+            source,
+            timestamp
+        )
+
+        // 👉 **Write header only on first creation**
+        if (!file.exists() || file.length() == 0L) {
+            val header = String.format(
+                "%-15s | %-15s | %-10s | %-10s | %s\n",
+                "Name",
+                "Number/Raw",
+                "Call Type",
+                "Source",
+                "Date & Time"
+            )
+            val separator = "-".repeat(80) + "\n"
+
+            // Write header first time
+            file.writeText(header)
+            file.appendText(separator)
         }
+
+        // 👉 Append new row
+        file.appendText(row)
+
+        Log.i("CallLogger", "Saved to TXT: ${file.absolutePath}")
+
+    } catch (e: Exception) {
+        Log.e("CallLogger", "Error saving call log: ${e.message}", e)
     }
+}
+
+private fun formatDateTime(timestamp: Long): String {
+    return try {
+        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd hh:mm a", java.util.Locale.getDefault())
+        val date = java.util.Date(timestamp)
+        sdf.format(date)
+    } catch (e: Exception) {
+        timestamp.toString()
+    }
+}
+private fun formatDuration(seconds: Int): String {
+    if (seconds <= 0) return "0s"
+
+    val minutes = seconds / 60
+    val hours = minutes / 60
+    val remainingMinutes = minutes % 60
+    val remainingSeconds = seconds % 60
+
+    return when {
+        hours > 0 -> String.format("%dh %dm", hours, remainingMinutes)
+        minutes > 0 -> String.format("%dm %ds", minutes, remainingSeconds)
+        else -> "${remainingSeconds}s"
+    }
+}
+
+
 
     // Optional helper to delete a WhatsApp saved log by index
     private fun deleteLogByIndex(index: Int) {
