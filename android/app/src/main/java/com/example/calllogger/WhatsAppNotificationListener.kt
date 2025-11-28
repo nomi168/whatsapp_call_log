@@ -375,6 +375,7 @@ private fun saveToSharedPreferences(json: JSONObject) {
         file.appendText(row)
 
         Log.i("CallLogger", "Saved to TXT: ${file.absolutePath}")
+        Log.i("TAG", "Saved to message: $json")
 
     } catch (e: Exception) {
         Log.e("CallLogger", "Error saving call log: ${e.message}", e)

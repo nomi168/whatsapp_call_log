@@ -1,6 +1,7 @@
 import 'package:calllogger/features/dashboard/data/model/local_call_log.dart';
 import 'package:calllogger/features/dashboard/data/model/whatsapp_call_log.dart';
 import 'package:calllogger/features/dashboard/presentation/controller/call_log_controller.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -36,6 +37,9 @@ class _WhatsAppLogsPageState extends State<WhatsAppLogsPage>
             title: const Text("Call Logs"),
             elevation: 2,
             bottom: TabBar(
+              splashFactory: NoSplash.splashFactory,
+              physics: NeverScrollableScrollPhysics(),
+              dragStartBehavior: DragStartBehavior.down,
               controller: tabController,
               labelColor:
                   controller.colorIndex == 0 ? Colors.blue : Colors.green,
@@ -63,6 +67,7 @@ class _WhatsAppLogsPageState extends State<WhatsAppLogsPage>
           ),
           body: TabBarView(
             controller: tabController,
+            physics: NeverScrollableScrollPhysics(),
             children: [
               /// ---------------------------------------------------------------
               /// TAB 1 → LOCAL CALL LOGS
