@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:calllogger/features/dashboard/data/model/local_call_log.dart';
 import 'package:calllogger/features/dashboard/data/model/whatsapp_call_log.dart';
 import 'package:calllogger/features/dashboard/domain/call_log_repository.dart';
 import 'package:calllogger/features/dashboard/presentation/screens/main_screen.dart';
@@ -13,7 +14,10 @@ import 'package:video_player/video_player.dart';
 class CallLogController extends GetxController {
   final CallLogRepository _repository = CallLogRepository();
   List<WhatsAppLogModel> logList = [];
+  List<CallLogModel> localLogList = [];
   bool isLoading = false;
+  bool isLocalLoading = false;
+  int colorIndex=0;
   // Audio player
   final AudioPlayer _audioPlayer = AudioPlayer();
 
@@ -22,6 +26,7 @@ class CallLogController extends GetxController {
   @override
   void onInit() {
     getWhatsAppLogsList();
+    getLocalLogsList();
     super.onInit();
   }
 
@@ -157,9 +162,31 @@ class CallLogController extends GetxController {
     update();
   }
 
+  Future<void> getLocalLogsList() async {
+    localLogList.clear();
+    isLocalLoading = true;
+    localLogList = await getLocalLogs();
+    localLogList.sort((a, b) {
+      final t1 = a.timestamp ?? 0;
+      final t2 = b.timestamp ?? 0;
+      return t2.compareTo(t1);
+    });
+    isLocalLoading = false;
+    localLogList;
+    update();
+  }
+
   Future<List<WhatsAppLogModel>> getWhatsAppLogs() async {
     try {
       return await _repository.getWhatsAppLogs();
+    } catch (e) {
+      return [];
+    }
+  }
+
+  Future<List<CallLogModel>> getLocalLogs() async {
+    try {
+      return await _repository.getLocalLogs();
     } catch (e) {
       return [];
     }

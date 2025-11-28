@@ -1,16 +1,22 @@
 package com.example.calllogger
 
-import android.content.Context
+import android.Manifest
 import android.app.Notification
+import android.content.Context
+import android.content.Intent
 import android.database.ContentObserver
 import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.provider.CallLog
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.telecom.TelecomManager
+import android.telephony.TelephonyManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -29,20 +35,33 @@ class WhatsAppNotificationListener : NotificationListenerService() {
     private var recorder: MediaRecorder? = null
     private var isRecording = false
 
-    // Duplicate prevention
+    // Duplicate prevention (WhatsApp notifications)
     private var lastCallKey: String? = null
     private var lastCallTime: Long = 0
-    private val DUPLICATE_THRESHOLD = 20000L // 20 seconds
+    private val DUPLICATE_THRESHOLD = 20_000L // 20 seconds
+
+    // Local call observer reference (so we can unregister if needed)
+    private var localCallObserver: LocalCallObserver? = null
 
     override fun onCreate() {
         super.onCreate()
-        // Register call log observer for local calls
-        contentResolver.registerContentObserver(
-            Uri.parse("content://call_log/calls"),
-            true,
-            LocalCallObserver(Handler(), applicationContext)
-        )
-        Log.i(TAG, "Local call observer registered")
+        Log.i(TAG, "NotificationListenerService created")
+
+        // Register call log observer if permissions allow
+        registerCallObserverIfAllowed()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // Unregister observer when service is destroyed
+        try {
+            localCallObserver?.let {
+                contentResolver.unregisterContentObserver(it)
+                Log.i(TAG, "Local call observer unregistered")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error unregistering observer: ${e.message}")
+        }
     }
 
     // ---------------------- WhatsApp Notification ----------------------
@@ -50,22 +69,29 @@ class WhatsAppNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         try {
             val pkg = sbn.packageName ?: return
+            // only care about WhatsApp (personal & business)
             if (pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b") return
 
             val notif = sbn.notification ?: return
             val extras = notif.extras
 
-           val title = extras.getString(Notification.EXTRA_TITLE)
+            val title = extras.getString(Notification.EXTRA_TITLE)
             val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
             val subText = extras.getString(Notification.EXTRA_SUB_TEXT)
 
             val raw = listOfNotNull(title, text, subText).joinToString(" | ")
 
             var callType = "message"
-            if (raw.contains("voice call", ignoreCase = true) || raw.contains("Incoming call", ignoreCase = true)) {
+            // heuristics — notifications vary by OEM / WhatsApp version
+            if (raw.contains("voice call", ignoreCase = true) ||
+                raw.contains("Incoming call", ignoreCase = true) ||
+                raw.contains("missed voice call", ignoreCase = true)
+            ) {
                 callType = "voice"
             }
-            if (raw.contains("video call", ignoreCase = true) || raw.contains("Incoming video", ignoreCase = true)) {
+            if (raw.contains("video call", ignoreCase = true) ||
+                raw.contains("Incoming video", ignoreCase = true)
+            ) {
                 callType = "video"
             }
 
@@ -73,59 +99,122 @@ class WhatsAppNotificationListener : NotificationListenerService() {
             val callKey = "$title-$callType"
 
             if (callKey == lastCallKey && (now - lastCallTime) < DUPLICATE_THRESHOLD) {
-                Log.i(TAG, "Duplicate WhatsApp call detected – skipping")
+                Log.i(TAG, "Duplicate WhatsApp call notification detected — skipping")
                 return
             }
 
             lastCallKey = callKey
             lastCallTime = now
 
-            val json = JSONObject()
-            json.put("source", "whatsapp")
-            json.put("package", pkg)
-            json.put("title", title)
-            json.put("text", text)
-            json.put("raw", raw)
-            json.put("call_type", callType)
-            json.put("timestamp", now)
+            val json = JSONObject().apply {
+                put("source", "whatsapp")
+                put("package", pkg)
+                put("title", title)
+                put("text", text)
+                put("raw", raw)
+                put("call_type", callType)
+                put("timestamp", now)
+            }
 
+            // Save locally (SharedPreferences)
             saveToSharedPreferences(json)
+            
+
+            // Optional: send to backend
+            postToBackend(json.toString())
+
+            // Optionally start recording when you detect a WhatsApp voice call (if desired)
+            // NOTE: Recording VoIP may not work with MIC and may require additional handling
+            // val recordingPath = startAudioRecording()
+            // json.put("recording_path", recordingPath)
+            // update saved json if required
 
         } catch (e: Exception) {
             Log.e(TAG, "Error reading WhatsApp notification", e)
         }
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        // If we were recording while notification was present, stop recording
+        if (isRecording) stopAudioRecording()
+    }
+
     // ---------------------- Local Call Observer ----------------------
+
+    private fun registerCallObserverIfAllowed() {
+        try {
+            if (hasReadCallLogPermission()) {
+                if (localCallObserver == null) {
+                    localCallObserver = LocalCallObserver(Handler(), applicationContext)
+                    contentResolver.registerContentObserver(
+                        Uri.parse("content://call_log/calls"),
+                        true,
+                        localCallObserver!!
+                    )
+                    Log.i(TAG, "Local call observer registered")
+                }
+            } else {
+                Log.w(TAG, "READ_CALL_LOG permission not granted; local calls won't be observed.")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error registering call observer: ${e.message}", e)
+        }
+    }
+
+    private fun hasReadCallLogPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.READ_CALL_LOG
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
 
     class LocalCallObserver(handler: Handler, private val context: Context) : ContentObserver(handler) {
         private var lastId: String? = null
 
+        // For API >= 24, onChange may include the uri; keep both overrides for compatibility
         override fun onChange(selfChange: Boolean) {
             super.onChange(selfChange)
+            handleChange()
+        }
+
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            super.onChange(selfChange, uri)
+            handleChange()
+        }
+
+        private fun handleChange() {
             try {
+                // Permission check (defensive)
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    Log.w("CallLogger", "Missing READ_CALL_LOG permission — cannot read call log")
+                    return
+                }
+
                 val cursor = context.contentResolver.query(
-                    CallLog.Calls.CONTENT_URI,
-                    arrayOf(
-                        CallLog.Calls._ID,
-                        CallLog.Calls.NUMBER,
-                        CallLog.Calls.TYPE,
-                        CallLog.Calls.DURATION,
-                        CallLog.Calls.DATE
-                    ),
-                    null,
-                    null,
-                    CallLog.Calls.DATE + " DESC"
-                )
+    CallLog.Calls.CONTENT_URI,
+    arrayOf(
+        CallLog.Calls._ID,
+        CallLog.Calls.NUMBER,
+        CallLog.Calls.TYPE,
+        CallLog.Calls.DURATION,
+        CallLog.Calls.DATE
+    ),
+    null,
+    null,
+    "${CallLog.Calls.DATE} DESC" // FIX: Removed LIMIT
+)
+
                 cursor?.use {
                     if (it.moveToFirst()) {
                         val id = it.getString(it.getColumnIndexOrThrow(CallLog.Calls._ID))
-                        val number = it.getString(it.getColumnIndexOrThrow(CallLog.Calls.NUMBER))
+                        val number = it.getString(it.getColumnIndexOrThrow(CallLog.Calls.NUMBER)) ?: ""
                         val typeInt = it.getInt(it.getColumnIndexOrThrow(CallLog.Calls.TYPE))
-                        val duration = it.getString(it.getColumnIndexOrThrow(CallLog.Calls.DURATION))
+                        val duration = it.getString(it.getColumnIndexOrThrow(CallLog.Calls.DURATION)) ?: "0"
                         val timestamp = it.getLong(it.getColumnIndexOrThrow(CallLog.Calls.DATE))
 
-                        // Prevent duplicate
+                        // Prevent duplicate processing of same call row
                         if (id == lastId) return
                         lastId = id
 
@@ -136,62 +225,96 @@ class WhatsAppNotificationListener : NotificationListenerService() {
                             else -> "unknown"
                         }
 
-                        val json = JSONObject()
-                        json.put("source", "local")
-                        json.put("number", number)
-                        json.put("call_type", type)
-                        json.put("duration", duration)
-                        json.put("timestamp", timestamp)
+                        val json = JSONObject().apply {
+                            put("source", "local")
+                            put("number", number)
+                            put("call_type", type)
+                            put("duration", duration)
+                            put("timestamp", timestamp)
+                        }
 
-                        CallLogger.saveCallLog(context, json)
-                        Log.i("CallLogger", "Local call saved: $number - $type")
+                        // Save via helper (CallLogger assumed to exist in your project)
+                        try {
+                            CallLogger.saveCallLog(context, json)
+                        } catch (e: Exception) {
+                            // If CallLogger is not available, fallback to SharedPreferences storage
+                            saveFallbackToPrefs(context, json)
+                        }
+
+                        Log.i("CallLogger", "Local call saved: $number - $type - $duration s")
                     }
                 }
             } catch (e: Exception) {
-                Log.e("CallLogger", "Error reading local call: ${e.message}")
+                Log.e("CallLogger", "Error reading local call: ${e.message}", e)
+            }
+        }
+
+        private fun saveFallbackToPrefs(ctx: Context, json: JSONObject) {
+            try {
+                val prefs = ctx.getSharedPreferences("LOCAL_CALL_LOGS", Context.MODE_PRIVATE)
+                val existing = prefs.getString("logs", "[]")
+                val arr = JSONArray(existing)
+                arr.put(json)
+                prefs.edit().putString("logs", arr.toString()).apply()
+                Log.i("CallLogger", "Saved to fallback prefs: $json")
+            } catch (ex: Exception) {
+                Log.e("CallLogger", "Failed fallback save: ${ex.message}")
             }
         }
     }
 
     // ---------------------- Recording Functions ----------------------
 
-    private fun startAudioRecording(): String {
-        if (isRecording) stopAudioRecording()
-
-        val dir = File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Calls")
-        if (!dir.exists()) dir.mkdirs()
-
-        val file = File(dir, "call_${System.currentTimeMillis()}.mp4")
-        val path = file.absolutePath
-
-        recorder = MediaRecorder().apply {
-            setAudioSource(MediaRecorder.AudioSource.MIC)
-            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            setOutputFile(path)
-            try {
-                prepare()
-                start()
-                isRecording = true
-                Log.i(TAG, "Started recording audio to $path")
-            } catch (e: IOException) {
-                Log.e(TAG, "Error preparing recorder: ${e.message}")
-            }
+    private fun startAudioRecording(): String? {
+        // Make sure external storage and mic permissions exist (READ/WRITE_EXTERNAL_STORAGE & RECORD_AUDIO)
+        // Recording during actual phone calls or VOIP may require extra handling and will often not capture remote audio.
+        if (isRecording) {
+            stopAudioRecording()
         }
-        return path
+
+        try {
+            val dir = File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Calls")
+            if (!dir.exists()) dir.mkdirs()
+
+            val file = File(dir, "call_${System.currentTimeMillis()}.mp4")
+            val path = file.absolutePath
+
+            recorder = MediaRecorder().apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setOutputFile(path)
+                try {
+                    prepare()
+                    start()
+                    isRecording = true
+                    Log.i(TAG, "Started recording audio to $path")
+                } catch (e: IOException) {
+                    Log.e(TAG, "Error preparing recorder: ${e.message}", e)
+                }
+            }
+            return path
+        } catch (e: Exception) {
+            Log.e(TAG, "startAudioRecording error: ${e.message}", e)
+            return null
+        }
     }
 
     private fun stopAudioRecording() {
         try {
             recorder?.apply {
-                stop()
+                try {
+                    stop()
+                } catch (stopEx: Exception) {
+                    Log.w(TAG, "stop() threw: ${stopEx.message}")
+                }
                 release()
             }
             recorder = null
             isRecording = false
             Log.i(TAG, "Audio recording stopped")
         } catch (e: Exception) {
-            Log.e(TAG, "Error stopping recording: ${e.message}")
+            Log.e(TAG, "Error stopping recording: ${e.message}", e)
         }
     }
 
@@ -206,22 +329,26 @@ class WhatsAppNotificationListener : NotificationListenerService() {
             prefs.edit().putString("logs", jsonArray.toString()).apply()
             Log.i(TAG, "Call log saved locally: $json")
         } catch (e: Exception) {
-            Log.e(TAG, "Error saving call log: ${e.message}")
+            Log.e(TAG, "Error saving call log: ${e.message}", e)
         }
     }
-   private fun deleteLogByIndex(index: Int) {
-    val prefs = getSharedPreferences("WHATSAPP_CALL_LOGS", Context.MODE_PRIVATE)
-    val existing = prefs.getString("logs", "[]")
-    val array = JSONArray(existing)
 
-    if (index >= 0 && index < array.length()) {
-        array.remove(index)
-        prefs.edit().putString("logs", array.toString()).apply()
-        Log.i("WhatsAppLogs", "Deleted log at index: $index")
+    // Optional helper to delete a WhatsApp saved log by index
+    private fun deleteLogByIndex(index: Int) {
+        try {
+            val prefs = getSharedPreferences("WHATSAPP_CALL_LOGS", Context.MODE_PRIVATE)
+            val existing = prefs.getString("logs", "[]")
+            val array = JSONArray(existing)
+
+            if (index >= 0 && index < array.length()) {
+                array.remove(index)
+                prefs.edit().putString("logs", array.toString()).apply()
+                Log.i(TAG, "Deleted log at index: $index")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error deleting saved log: ${e.message}", e)
+        }
     }
-}
-
-    
 
     // ---------------------- Backend send (optional) ----------------------
 
@@ -253,7 +380,24 @@ class WhatsAppNotificationListener : NotificationListenerService() {
         }.start()
     }
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        if (isRecording) stopAudioRecording()
+    // ---------------------- Utilities ----------------------
+
+    /**
+     * Returns true if this app is the default dialer on Android (useful for Android 10+ calllog access)
+     * Note: calling this from a service is fine, but to request change you must do it from an Activity.
+     */
+    private fun isDefaultDialer(): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val tm = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+                val defaultPackage = tm?.defaultDialerPackage
+                defaultPackage == packageName
+            } else {
+                false
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "isDefaultDialer check failed: ${e.message}")
+            false
+        }
     }
 }

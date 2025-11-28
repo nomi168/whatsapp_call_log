@@ -16,7 +16,7 @@ object CallLogger {
             val jsonArray = JSONArray(existing)
             jsonArray.put(json)
             prefs.edit().putString(KEY_LOGS, jsonArray.toString()).apply()
-            Log.i("CallLogger", "Call log saved successfully")
+            Log.i("CallLogger", "Call log saved successfully $json")
         } catch (e: Exception) {
             Log.e("CallLogger", "Error saving call log: ${e.message}")
         }
