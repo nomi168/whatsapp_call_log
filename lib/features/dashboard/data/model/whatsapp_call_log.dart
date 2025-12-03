@@ -1,4 +1,5 @@
 class WhatsAppLogModel {
+  final int? id;
   final String? source;
   final String? package;
   final String? title;
@@ -8,6 +9,7 @@ class WhatsAppLogModel {
   final int? timestamp;
 
   WhatsAppLogModel({
+    this.id,
     this.source,
     this.package,
     this.title,
@@ -19,6 +21,7 @@ class WhatsAppLogModel {
 
   factory WhatsAppLogModel.fromJson(Map<String, dynamic> json) {
     return WhatsAppLogModel(
+      id:json['id'] as int?,
       source: json['source'] as String?,
       package: json['package'] as String?,
       title: json['title'] as String?,
@@ -33,6 +36,7 @@ class WhatsAppLogModel {
 
   Map<String, dynamic> toJson() {
     return {
+      'id':id,
       'source': source,
       'package': package,
       'title': title,

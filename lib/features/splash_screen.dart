@@ -56,9 +56,7 @@ class _MainSplashState extends State<MainSplash> {
       //     ),
       //   );
       // }
-      final granted =
-          await platform.invokeMethod<bool>('requestReadCallLogPermission') ??
-              false;
+     final granted = await platform.invokeMethod<bool>('requestPermissions') ?? false;
       debugPrint('Native READ_CALL_LOG permission: $granted');
     } on PlatformException catch (e) {
       debugPrint('Platform exception: $e');

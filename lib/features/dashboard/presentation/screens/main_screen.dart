@@ -99,7 +99,7 @@ class _MainScreenState extends State<MainScreen>
                         "Success",
                         "Successfull Stop Service",
                         snackPosition: SnackPosition.TOP,
-                          snackStyle: SnackStyle.FLOATING,
+                        snackStyle: SnackStyle.FLOATING,
                         backgroundColor: Colors.green.withValues(alpha: 0.9),
                         colorText: Colors.white,
                         margin: EdgeInsets.all(10),
@@ -114,8 +114,25 @@ class _MainScreenState extends State<MainScreen>
                   title: "Enable App Notification",
                   color: Colors.grey,
                   icon: Icons.notifications,
-                  onTap: () {
-                    controller.openNotificationSettings();
+                  onTap: () async {
+                    controller.checkNotificationAccess(context);
+                    // bool result = await controller.isNotificationEnabled();
+                    // if (result) {
+                    //   Get.snackbar(
+                    //     "Info",
+                    //     "App notification is already enabled",
+                    //     snackPosition: SnackPosition.TOP,
+                    //     snackStyle: SnackStyle.FLOATING,
+                    //     backgroundColor: Colors.blue.withValues(alpha: 0.9),
+                    //     colorText: Colors.white,
+                    //     margin: EdgeInsets.all(10),
+                    //     duration: Duration(seconds: 3),
+                    //     borderRadius: 8,
+                    //     icon: Icon(Icons.info, color: Colors.white),
+                    //   );
+                    // } else {
+                    //   controller.openNotificationSettings();
+                    // }
                   },
                 ),
                 buildMenuButton(
@@ -145,8 +162,25 @@ class _MainScreenState extends State<MainScreen>
                   color: Colors.orange,
                   icon: Icons.list_alt,
                   onTap: () async {
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (context) => WhatsAppLogsPage()));
+                    bool result = await controller.isNotificationEnabled();
+                    if (result) {
+                      Navigator.of(context).push(MaterialPageRoute(
+                          builder: (context) => WhatsAppLogsPage()));
+                    } else {
+                      Get.snackbar(
+                        "Info",
+                        "Please enable the app notification",
+                        snackPosition: SnackPosition.TOP,
+                        snackStyle: SnackStyle.FLOATING,
+                        backgroundColor: Colors.blue.withValues(alpha: 0.9),
+                        colorText: Colors.white,
+                        margin: EdgeInsets.all(10),
+                        duration: Duration(seconds: 3),
+                        borderRadius: 8,
+                        icon: Icon(Icons.info, color: Colors.white),
+                      );
+                      // controller.openNotificationSettings();
+                    }
                   },
                 ),
               ],

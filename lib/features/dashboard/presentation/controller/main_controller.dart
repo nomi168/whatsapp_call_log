@@ -1,4 +1,5 @@
 import 'package:calllogger/features/dashboard/presentation/screens/main_screen.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -49,13 +50,58 @@ class MainController extends GetxController {
     }
   }
 
-  Future<void> openNotificationSettings() async {
+  Future<bool> isNotificationEnabled() async {
+    try {
+      final bool enabled = await platform.invokeMethod('isNotificationEnabled');
+      return enabled;
+    } catch (e) {
+      debugPrint("Error checking notification permission: $e");
+      return false;
+    }
+  }
+   Future<void> checkNotificationAccess(BuildContext context) async {
+    try {
+      final bool enabled =
+          await platform.invokeMethod<bool>('isNotificationEnabled') ?? false;
+
+      if (!enabled) {
+        // Show dialog to user
+        showDialog(
+          context: context,
+          builder: (_) => AlertDialog(
+            title: Text('Enable Notification Access'),
+            content: Text(
+                'Please go to Settings → Apps → specoal app access → Device & app notifications → CallLogger → Allow notification access".'),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(context);
+                  // Optionally open settings
+                  openNotificationSettings();
+                },
+                child: Text('Open Settings'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text('Cancel'),
+              ),
+            ],
+          ),
+        );
+      }
+    } on PlatformException catch (e) {
+      debugPrint('Error checking notification access: $e');
+    }
+  }
+
+ Future<void> openNotificationSettings() async {
     try {
       await platform.invokeMethod('openNotificationSettings');
     } on PlatformException catch (e) {
-      debugPrint('error opening notification settings: $e');
+      debugPrint('Error opening notification settings: $e');
     }
   }
+
 
   Future<bool> openNotificationSetting() async {
     try {

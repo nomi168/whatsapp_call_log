@@ -323,18 +323,32 @@ class WhatsAppNotificationListener : NotificationListenerService() {
 private fun saveToSharedPreferences(json: JSONObject) {
     try {
         val prefs = getSharedPreferences("WHATSAPP_CALL_LOGS", Context.MODE_PRIVATE)
+
+        // -----------------------------
+        // 🔥 AUTO-INCREMENT ID SYSTEM
+        // -----------------------------
+        var lastId = prefs.getInt("last_log_id", 0)
+        val newId = lastId + 1
+        prefs.edit().putInt("last_log_id", newId).apply()
+
+        // Also put ID inside JSON object
+        json.put("id", newId)
+
+        // -----------------------------
+        // 🔥 SAVE JSON LIST IN SHARED PREF
+        // -----------------------------
         val existing = prefs.getString("logs", "[]")
         val jsonArray = JSONArray(existing)
         jsonArray.put(json)
         prefs.edit().putString("logs", jsonArray.toString()).apply()
 
+        // -----------------------------
+        // 🔥 SAVE IN TXT FILE
+        // -----------------------------
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-
-        // Create folder
         val folder = File(downloads, "CallLogger")
         if (!folder.exists()) folder.mkdirs()
 
-        // TXT File
         val file = File(folder, "Whatsapp_Logs.txt")
 
         // Extract fields
@@ -344,9 +358,10 @@ private fun saveToSharedPreferences(json: JSONObject) {
         val source = json.optString("source", "-")
         val timestamp = formatDateTime(json.optLong("timestamp"))
 
-        // Row formatted
+        // ROW format including ID
         val row = String.format(
-            "%-15s | %-15s | %-10s | %-10s | %s\n",
+            "%-5s | %-15s | %-15s | %-10s | %-10s | %s\n",
+            newId,
             name,
             raw,
             type,
@@ -354,31 +369,31 @@ private fun saveToSharedPreferences(json: JSONObject) {
             timestamp
         )
 
-        // 👉 **Write header only on first creation**
+        // Write header only first time
         if (!file.exists() || file.length() == 0L) {
             val header = String.format(
-                "%-15s | %-15s | %-10s | %-10s | %s\n",
+                "%-5s | %-15s | %-15s | %-10s | %-10s | %s\n",
+                "ID",
                 "Name",
                 "Number/Raw",
                 "Call Type",
                 "Source",
                 "Date & Time"
             )
-            val separator = "-".repeat(80) + "\n"
+            val separator = "-".repeat(100) + "\n"
 
-            // Write header first time
             file.writeText(header)
             file.appendText(separator)
         }
 
-        // 👉 Append new row
+        // Append new row with ID
         file.appendText(row)
 
         Log.i("CallLogger", "Saved to TXT: ${file.absolutePath}")
-        Log.i("TAG", "Saved to message: $json")
+        Log.i("TAG", "Saved JSON: $json")
 
     } catch (e: Exception) {
-        Log.e("CallLogger", "Error saving call log: ${e.message}", e)
+        Log.e("CallLogger", "Error saving log: ${e.message}", e)
     }
 }
 

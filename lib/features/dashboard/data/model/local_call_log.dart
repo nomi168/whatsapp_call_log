@@ -1,6 +1,7 @@
 
 
 class CallLogModel {
+  int? id;
   String? source;
   String? number;
   String? callType;
@@ -8,6 +9,7 @@ class CallLogModel {
   int? timestamp;
 
   CallLogModel({
+    this.id,
     this.source,
     this.number,
     this.callType,
@@ -18,6 +20,7 @@ class CallLogModel {
   // Create instance from JSON map
   factory CallLogModel.fromJson(Map<String, dynamic> json) {
     return CallLogModel(
+      id: json['id'] as int?,
       source: json['source'] as String?,
       number: json['number'] as String?,
       callType: json['call_type'] as String?,
@@ -29,6 +32,7 @@ class CallLogModel {
   // Convert instance to JSON map
   Map<String, dynamic> toJson() {
     return {
+      'id':id,
       'source': source,
       'number': number,
       'call_type': callType,

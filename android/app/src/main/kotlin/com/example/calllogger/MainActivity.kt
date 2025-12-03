@@ -5,19 +5,29 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import android.content.pm.PackageManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.PermissionChecker
+import androidx.core.app.NotificationManagerCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
+import android.content.ComponentName
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.util.Log
+
+
+
 
 class MainActivity : FlutterActivity() {
 
     private val CHANNEL = "com.example.calllogger/service"
     private val REQUEST_CALLLOG = 1234
+    private val REQUEST_CODE_PERMISSIONS = 5678 // Added constant
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -65,15 +75,24 @@ class MainActivity : FlutterActivity() {
                     }
 
                     "openNotificationSettings" -> {
-                        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        startActivity(intent)
-                        result.success(true)
+                         val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                         startActivity(intent)
+                    }
+
+                    "isNotificationEnabled" -> {
+                        val enabled = isNotificationServiceEnabled(this)
+                        result.success(enabled)
                     }
 
                     "requestReadCallLogPermission" -> {
                         requestReadCallLogPermission()
                         result.success(isCallLogPermissionGranted())
+                    }
+
+                    "requestPermissions" -> {
+                        val allGranted = requestAllPermissions()
+                        result.success(allGranted)
                     }
 
                     "getSavedCallLogs" -> {
@@ -84,6 +103,35 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun requestAllPermissions(): Boolean {
+        val permissions = arrayOf(
+            Manifest.permission.READ_CALL_LOG,
+            Manifest.permission.WRITE_CALL_LOG,
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.MANAGE_EXTERNAL_STORAGE
+        )
+
+        val notGranted = permissions.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+
+        return if (notGranted.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, notGranted.toTypedArray(), REQUEST_CODE_PERMISSIONS)
+            false // Will request, check later
+        } else {
+            true // Already granted
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_CODE_PERMISSIONS) {
+            val granted = grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            // Optionally send result to Flutter if needed
+        }
     }
 
     private fun requestReadCallLogPermission() {
@@ -121,4 +169,20 @@ class MainActivity : FlutterActivity() {
             prefs.edit().putString("logs", array.toString()).apply()
         }
     }
+private fun isNotificationServiceEnabled(context: Context): Boolean {
+    val cn = ComponentName(context, WhatsAppNotificationListener::class.java)
+
+    val flat = Settings.Secure.getString(
+        context.contentResolver,
+        "enabled_notification_listeners"
+    )
+
+    return flat?.contains(cn.flattenToString()) ?: false
+}
+
+
+
+
+
+    
 }
