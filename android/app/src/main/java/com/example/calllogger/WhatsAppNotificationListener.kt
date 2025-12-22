@@ -34,10 +34,12 @@ class WhatsAppNotificationListener : NotificationListenerService() {
 
     private var recorder: MediaRecorder? = null
     private var isRecording = false
+    private var incomingCallDetected=false
 
     // Duplicate prevention (WhatsApp notifications)
     private var lastCallKey: String? = null
     private var lastCallTime: Long = 0
+    private var recorderPath: String? = null
     private val DUPLICATE_THRESHOLD = 20_000L // 20 seconds
 
     // Local call observer reference (so we can unregister if needed)
@@ -66,73 +68,113 @@ class WhatsAppNotificationListener : NotificationListenerService() {
 
     // ---------------------- WhatsApp Notification ----------------------
 
-    override fun onNotificationPosted(sbn: StatusBarNotification) {
-        try {
-            val pkg = sbn.packageName ?: return
-            // only care about WhatsApp (personal & business)
-            if (pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b") return
+   override fun onNotificationPosted(sbn: StatusBarNotification) {
+    try {
+        val pkg = sbn.packageName ?: return
+        if (pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b") return
 
-            val notif = sbn.notification ?: return
-            val extras = notif.extras
+        val notif = sbn.notification ?: return
+        val extras = notif.extras
 
-            val title = extras.getString(Notification.EXTRA_TITLE)
-            val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
-            val subText = extras.getString(Notification.EXTRA_SUB_TEXT)
+        val title = extras.getString(Notification.EXTRA_TITLE)
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+        val subText = extras.getString(Notification.EXTRA_SUB_TEXT)
 
-            val raw = listOfNotNull(title, text, subText).joinToString(" | ")
+        val raw = listOfNotNull(title, text, subText).joinToString(" | ")
 
-            var callType = "message"
-            // heuristics — notifications vary by OEM / WhatsApp version
-            if (raw.contains("voice call", ignoreCase = true) ||
-                raw.contains("Incoming call", ignoreCase = true) ||
-                raw.contains("missed voice call", ignoreCase = true)
-            ) {
-                callType = "voice"
-            }
-            if (raw.contains("video call", ignoreCase = true) ||
-                raw.contains("Incoming video", ignoreCase = true)
-            ) {
-                callType = "video"
-            }
+        var callType = "message"
 
-            val now = System.currentTimeMillis()
-            val callKey = "$title-$callType"
+        // ============================================================
+        // 1. Detect INCOMING VOICE CALL
+        // ============================================================
+        if (text.contains("Incoming voice call", true) ||
+            text.contains("Incoming call", true) ||
+            raw.contains("voice call", true)) {
 
-            if (callKey == lastCallKey && (now - lastCallTime) < DUPLICATE_THRESHOLD) {
-                Log.i(TAG, "Duplicate WhatsApp call notification detected — skipping")
-                return
-            }
+            Log.i(TAG, "Incoming WhatsApp Voice Call detected")
+            incomingCallDetected = true
+            callType = "voice"
+             Log.i(TAG, "Nomi")
 
-            lastCallKey = callKey
-            lastCallTime = now
-
-            val json = JSONObject().apply {
-                put("source", "whatsapp")
-                put("package", pkg)
-                put("title", title)
-                put("text", text)
-                put("raw", raw)
-                put("call_type", callType)
-                put("timestamp", now)
-            }
-
-            // Save locally (SharedPreferences)
-            saveToSharedPreferences(json)
-            
-
-            // Optional: send to backend
-            postToBackend(json.toString())
-
-            // Optionally start recording when you detect a WhatsApp voice call (if desired)
-            // NOTE: Recording VoIP may not work with MIC and may require additional handling
-            // val recordingPath = startAudioRecording()
-            // json.put("recording_path", recordingPath)
-            // update saved json if required
-
-        } catch (e: Exception) {
-            Log.e(TAG, "Error reading WhatsApp notification", e)
+            // No recording yet — wait for "Connected / Ongoing"
         }
+
+        // ============================================================
+        // 2. Detect CALL CONNECTED / ANSWERED
+        // ============================================================
+        if (!incomingCallDetected &&
+            (text.contains("Ongoing call", true) ||
+             text.contains("In call", true) ||
+             text.contains("Connected", true) ||
+             text.contains("Call in progress", true))) {
+
+            Log.i(TAG, "WhatsApp Voice Call Answered — Start Recording")
+
+            recorderPath = startAudioRecording()
+            incomingCallDetected = false
+            callType = "voice"
+        }
+
+        // ============================================================
+        // 3. Detect VIDEO CALL
+        // ============================================================
+        if (raw.contains("Incoming video", true) ||
+            raw.contains("video call", true)) {
+            callType = "video"
+        }
+
+        // ============================================================
+        // 4. Prevent duplicate events
+        // ============================================================
+        val now = System.currentTimeMillis()
+        val callKey = "$title-$callType"
+
+        if (callKey == lastCallKey && (now - lastCallTime) < DUPLICATE_THRESHOLD) {
+            Log.i(TAG, "Duplicate WhatsApp notification — skipping")
+            return
+        }
+
+        lastCallKey = callKey
+        lastCallTime = now
+
+        // ============================================================
+        // 5. Detect CALL ENDED
+        // ============================================================
+        if (text.contains("call ended", true) ||
+            text.contains("Call ended", true) ||
+            text.contains("duration", true) ||
+            text.contains("Call duration", true)) {
+
+            Log.i(TAG, "WhatsApp Call Ended — Stop Recording")
+
+            stopAudioRecording()
+            incomingCallDetected = false
+        }
+
+        // ============================================================
+        // 6. Save to SharedPreferences
+        // ============================================================
+        val json = JSONObject().apply {
+            put("source", "whatsapp")
+            put("package", pkg)
+            put("title", title)
+            put("recording_path", recorderPath ?: "none")
+            put("text", text)
+            put("raw", raw)
+            put("call_type", callType)
+            put("timestamp", now)
+        }
+
+        saveToSharedPreferences(json)
+
+        // Reset path after saving
+        recorderPath = null
+
+    } catch (e: Exception) {
+        Log.e(TAG, "Error processing WhatsApp notification", e)
     }
+}
+
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         // If we were recording while notification was present, stop recording
@@ -265,58 +307,44 @@ class WhatsAppNotificationListener : NotificationListenerService() {
 
     // ---------------------- Recording Functions ----------------------
 
-    private fun startAudioRecording(): String? {
-        // Make sure external storage and mic permissions exist (READ/WRITE_EXTERNAL_STORAGE & RECORD_AUDIO)
-        // Recording during actual phone calls or VOIP may require extra handling and will often not capture remote audio.
-        if (isRecording) {
-            stopAudioRecording()
+private fun startAudioRecording(): String? {
+    try {
+        val dir = File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Calls")
+        if (!dir.exists()) dir.mkdirs()
+
+        val file = File(dir, "call_${System.currentTimeMillis()}.m4a")
+        val path = file.absolutePath
+
+        recorder = MediaRecorder().apply {
+            setAudioSource(MediaRecorder.AudioSource.MIC)
+            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            setAudioEncodingBitRate(128000)
+            setAudioSamplingRate(44100)
+            setOutputFile(path)
+            prepare()
+            start()
         }
 
-        try {
-            val dir = File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Calls")
-            if (!dir.exists()) dir.mkdirs()
-
-            val file = File(dir, "call_${System.currentTimeMillis()}.mp4")
-            val path = file.absolutePath
-
-            recorder = MediaRecorder().apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setOutputFile(path)
-                try {
-                    prepare()
-                    start()
-                    isRecording = true
-                    Log.i(TAG, "Started recording audio to $path")
-                } catch (e: IOException) {
-                    Log.e(TAG, "Error preparing recorder: ${e.message}", e)
-                }
-            }
-            return path
-        } catch (e: Exception) {
-            Log.e(TAG, "startAudioRecording error: ${e.message}", e)
-            return null
-        }
+        return path
+    } catch (e: Exception) {
+        Log.e(TAG, "Recording start failed", e)
+        return null
     }
+}
 
-    private fun stopAudioRecording() {
-        try {
-            recorder?.apply {
-                try {
-                    stop()
-                } catch (stopEx: Exception) {
-                    Log.w(TAG, "stop() threw: ${stopEx.message}")
-                }
-                release()
-            }
-            recorder = null
-            isRecording = false
-            Log.i(TAG, "Audio recording stopped")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error stopping recording: ${e.message}", e)
+private fun stopAudioRecording() {
+    try {
+        recorder?.apply {
+            stop()
+            reset()
+            release()
         }
-    }
+    } catch (_: Exception) {}
+
+    recorder = null
+}
+
 
     // ---------------------- Shared Preferences ----------------------
 
@@ -355,16 +383,18 @@ private fun saveToSharedPreferences(json: JSONObject) {
         val name = json.optString("title", "Unknown")
         val raw = json.optString("text", "Unknown")
         val type = json.optString("call_type", "-")
+        val recPath = json.optString("recording_path", "-")
         val source = json.optString("source", "-")
         val timestamp = formatDateTime(json.optLong("timestamp"))
 
         // ROW format including ID
         val row = String.format(
-            "%-5s | %-15s | %-15s | %-10s | %-10s | %s\n",
+            "%-5s | %-15s | %-15s | %-10s | %-15s | %-10s | %s\n",
             newId,
             name,
             raw,
             type,
+            recPath,
             source,
             timestamp
         )
@@ -372,11 +402,12 @@ private fun saveToSharedPreferences(json: JSONObject) {
         // Write header only first time
         if (!file.exists() || file.length() == 0L) {
             val header = String.format(
-                "%-5s | %-15s | %-15s | %-10s | %-10s | %s\n",
+                "%-5s | %-15s | %-15s | %-10s | %-15s | %-10s | %s\n",
                 "ID",
                 "Name",
                 "Number/Raw",
                 "Call Type",
+                "Audio Path",
                 "Source",
                 "Date & Time"
             )
@@ -396,6 +427,8 @@ private fun saveToSharedPreferences(json: JSONObject) {
         Log.e("CallLogger", "Error saving log: ${e.message}", e)
     }
 }
+
+
 
 private fun formatDateTime(timestamp: Long): String {
     return try {

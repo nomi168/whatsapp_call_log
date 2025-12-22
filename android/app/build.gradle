@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         applicationId = "com.example.calllogger"
-        minSdkVersion 21
+        minSdkVersion 24
         targetSdkVersion 36   // Updated for Play Store
         versionCode flutter.versionCode
         versionName flutter.versionName

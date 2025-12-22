@@ -1,10 +1,14 @@
+import 'dart:io';
+
 import 'package:calllogger/features/dashboard/data/model/local_call_log.dart';
 import 'package:calllogger/features/dashboard/data/model/whatsapp_call_log.dart';
 import 'package:calllogger/features/dashboard/presentation/controller/call_log_controller.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:just_audio/just_audio.dart';
 
 class WhatsAppLogsPage extends StatefulWidget {
   const WhatsAppLogsPage({super.key});
@@ -126,60 +130,6 @@ class _WhatsAppLogsPageState extends State<WhatsAppLogsPage>
                         child: logLocalCard(log, index, controller),
                       ),
                     );
-
-                    // return Container(
-                    //   margin: const EdgeInsets.only(bottom: 14),
-                    //   padding: const EdgeInsets.all(16),
-                    //   decoration: BoxDecoration(
-                    //     color: Colors.white,
-                    //     borderRadius: BorderRadius.circular(18),
-                    //     boxShadow: [
-                    //       BoxShadow(
-                    //         color: Colors.black12,
-                    //         blurRadius: 10,
-                    //         offset: const Offset(0, 4),
-                    //       )
-                    //     ],
-                    //   ),
-                    //   child: Row(
-                    //     children: [
-                    //       CircleAvatar(
-                    //         radius: 24,
-                    //         backgroundColor: Colors.blue.withValues(alpha: .2),
-                    //         child: const Icon(Icons.call, color: Colors.blue),
-                    //       ),
-                    //       const SizedBox(width: 12),
-                    //       Expanded(
-                    //         child: Column(
-                    //           crossAxisAlignment: CrossAxisAlignment.start,
-                    //           children: [
-                    //             Text(
-                    //               log.number ?? "Unknown",
-                    //               style: const TextStyle(
-                    //                   fontWeight: FontWeight.w600,
-                    //                   fontSize: 16),
-                    //             ),
-                    //             log.duration != "0"
-                    //                 ? Text(
-                    //                     "Duration: ${log.duration}",
-                    //                     style: const TextStyle(
-                    //                         fontWeight: FontWeight.w600,
-                    //                         fontSize: 16),
-                    //                   )
-                    //                 : SizedBox(),
-                    //           ],
-                    //         ),
-                    //       ),
-                    //       Text(
-                    //         log.callType ?? "",
-                    //         style: const TextStyle(
-                    //             fontSize: 12,
-                    //             fontWeight: FontWeight.bold,
-                    //             color: Colors.blue),
-                    //       ),
-                    //     ],
-                    //   ),
-                    // );
                   },
                 ),
     );
@@ -259,12 +209,17 @@ class _WhatsAppLogsPageState extends State<WhatsAppLogsPage>
   // ----------------------------------------------------------------------
   // WHATSAPP CARD UI (original)
   // ----------------------------------------------------------------------
+
   Widget logCard(
-      WhatsAppLogModel log, int index, CallLogController controller) {
+    WhatsAppLogModel log,
+    int index,
+    CallLogController controller,
+  ) {
     final dateTime =
         DateTime.fromMillisecondsSinceEpoch(log.timestamp ?? 0).toLocal();
     final formattedDateTime =
         DateFormat('dd MMM yyyy, hh:mm a').format(dateTime);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(16),
@@ -311,6 +266,50 @@ class _WhatsAppLogsPageState extends State<WhatsAppLogsPage>
           const SizedBox(height: 14),
           Divider(height: 1, color: Colors.grey.shade200),
           const SizedBox(height: 10),
+          if (log.callType == "voice" && log.recordingVoicePath != null)
+            GestureDetector(
+              onTap: () async {
+                try {
+                  final path = log.recordingVoicePath;
+                  if (path == null) return;
+
+                  final file = File(path);
+                  if (!file.existsSync()) {
+                    debugPrint("File not found: $path");
+                    return;
+                  }
+                  final fixedPath = await reencodeM4A(path);
+
+                  if (fixedPath != null) {
+                    debugPrint("Re-encoding failed. Playing original file...");
+
+                    final player = AudioPlayer();
+// after you’ve got `fixedPath` from reencodeM4A
+                    await player.setFilePath(fixedPath);
+                    await player.play();
+
+                    player.playerStateStream.listen((state) {
+                      if (state.processingState == ProcessingState.completed) {}
+                    });
+                  }
+                } catch (e) {
+                  debugPrint("Audio play error: $e");
+                }
+              },
+              child: Row(
+                children: [
+                  Icon(Icons.play_circle_fill,
+                      size: 28, color: Colors.green.shade600),
+                  const SizedBox(width: 8),
+                  const Text(
+                    "Play Voice Recording",
+                    style: TextStyle(
+                        fontWeight: FontWeight.w600, color: Colors.green),
+                  ),
+                ],
+              ),
+            ),
+          if (log.callType == "voice") const SizedBox(height: 10),
           Row(
             children: [
               Icon(Icons.access_time, size: 16, color: Colors.grey.shade500),
@@ -442,5 +441,30 @@ class _WhatsAppLogsPageState extends State<WhatsAppLogsPage>
         borderRadius: BorderRadius.circular(18),
       ),
     );
+  }
+
+  Future<String?> reencodeM4A(String originalPath) async {
+    final file = File(originalPath);
+    if (!file.existsSync()) return null;
+
+    final dir = file.parent;
+    final newPath = '${dir.path}/fixed_${file.uri.pathSegments.last}';
+
+    // Very strong repair command
+    final cmd =
+        '-err_detect ignore_err -i "$originalPath" -c:a aac -b:a 128k -movflags +faststart -y "$newPath"';
+
+    final session = await FFmpegKit.execute(cmd);
+    final rc = await session.getReturnCode();
+    final log = await session.getOutput();
+
+    debugPrint("FFmpeg Log: $log");
+
+    if (rc != null && rc.isValueSuccess()) {
+      return newPath;
+    } else {
+      debugPrint("❌ FFmpeg failed with code $rc");
+      return null;
+    }
   }
 }

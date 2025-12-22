@@ -19,6 +19,8 @@ import android.content.ComponentName
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import android.os.Bundle
+
 
 
 
@@ -28,6 +30,14 @@ class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.example.calllogger/service"
     private val REQUEST_CALLLOG = 1234
     private val REQUEST_CODE_PERMISSIONS = 5678 // Added constant
+    companion object {
+    var instance: MainActivity? = null
+}
+
+override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    instance = this
+}
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -178,11 +188,5 @@ private fun isNotificationServiceEnabled(context: Context): Boolean {
     )
 
     return flat?.contains(cn.flattenToString()) ?: false
-}
-
-
-
-
-
-    
+}    
 }
