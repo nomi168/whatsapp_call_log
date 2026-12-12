@@ -21,6 +21,8 @@
 <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <!-- For Android 11+ to request all files access (only if needed) -->
 <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" /> 
+<uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
 <uses-permission android:name="android.permission.WRITE_CALL_LOG" />
 
